@@ -29,12 +29,12 @@ const tally = TH.counter(), ok = tally.ok;
 const spec = JSON.parse(fs.readFileSync(path.join(APP, 'app.json'), 'utf8'));
 const declared = {};
 spec.settings.forEach((s) => { if (s.key) declared[s.key] = s; });
-const src = ['hud.js', 'hud-draw.js', 'main.js', 'hud-tyres.js', 'tyres.js', 'hud-signals.js'].map((f) => fs.readFileSync(path.join(APP, f), 'utf8')).join('\n');
+const src = ['hud.js', 'hud-draw.js', 'main.js', 'hud-tyres.js', 'tyres.js', 'hud-signals.js', 'm-layout.js', 'm-studio.js'].map((f) => fs.readFileSync(path.join(APP, f), 'utf8')).join('\n');
 const used = {};
 src.replace(/settings\.(?:get|set)\('(hud[A-Za-z]*)'/g, (m, k) => { used[k] = true; return m; });
 src.replace(/on\('(hud[A-Za-z]*)'\)/g, (m, k) => { used[k] = true; return m; });
 Object.keys(used).forEach((k) => ok(declared[k], 'setting ' + k + ' is used but not in app.json'));
-Object.keys(declared).filter((k) => /^hud/.test(k)).forEach((k) => ok(used[k] || k === 'hudAll' || /hudLead|hudFps|hudSize|hudX|hudY|hudUnlit|hudStyle|hudPalette|hudChip|hudPeak|hudShake|hudLightStyle|hudTempsMode|hudTempUnit|hudBoostUnit|hudTorqueUnit|hudPowerUnit|hudHybridMode|hudHybridSetup|hudInd[A-Z]|hudIndicators/.test(k) && src.indexOf("'" + k + "'") >= 0,
+Object.keys(declared).filter((k) => /^hud/.test(k)).forEach((k) => ok(used[k] || k === 'hudAll' || /hudLead|hudFps|hudSize|hudX|hudY|hudUnlit|hudStyle|hudPalette|hudChip|hudPeak|hudShake|hudLightStyle|hudTempsMode|hudTempUnit|hudBoostUnit|hudTorqueUnit|hudPowerUnit|hudHybridMode|hudHybridSetup|hudInd[A-Z]|hudIndicators|hudRo[A-Z]/.test(k) && src.indexOf("'" + k + "'") >= 0,
     'setting ' + k + ' is in app.json but never read'));
 
 const settingsOf = (over) => ({
@@ -352,9 +352,12 @@ for (let t = 0; t < Hud.DEMO_MS * 3; t += 37) {
         && HS.turnOf({ activeFunctionIndicateDirection: 'WARNBLINKEN_MANUELL' }) === 'both' && HS.turnOf({ activeFunctionIndicateDirection: 'KEINE_FUNKTION' }) === null, 'turn signals by name and number');
     ok(HS.autoHoldOf({ statusAutoH: 'AUTOH_AKTIVIERT_UND_HAELT_FAHRZEUG' }) === 'holding' && HS.autoHoldOf({ statusAutoH: 1 }) === 'on'
         && HS.autoHoldOf({ statusAutoH: 'AUTOH_NICHT_AKTIVIERT' }) === null && HS.autoHoldOf({ statusAutoH: 3 }) === null, 'Auto Hold: holding, on, off, no value');
+    ok(HS.turnOf({ activeFunctionIndicateDirection: 'RECHTS' }) === 'right' && HS.turnOf({ activeFunctionIndicateDirection: 'DAUERBLINKEN', controlIndicateDirection: 'DAUER_BLINKEN_LINKS_EIN' }) === 'left'
+        && HS.turnOf({ activeFunctionIndicateDirection: 'WARNBLINKEN' }) === 'both' && HS.turnOf({ activeFunctionIndicateDirection: 'BLINKEN', controlIndicateDirection: 4 }) === null
+        && HS.turnOf({ activeFunctionIndicateDirection: 'ANKUENDIGUNGSBLINKEN' }) === null, 'turn signals by shortened names (#330, #331: iDrive 8): the side from the name or the stalk');
     let t = 1000;
     const lines = [], ind = HS.start({ log: { info: (l) => lines.push(l) }, now: () => t }), h = ind.handlers();
-    ok(Object.keys(h).join() === 'de.bmw.body.Light,de.bmw.chassis.VehicleStabilizationManagement', 'one watch for each of its two interfaces');
+    ok(Object.keys(h).sort().join() === 'de.bmw.body.Light,de.bmw.chassis.VehicleStabilizationManagement,de.bmw.dass.driverassistanceapplications.LateralCollisionAvoidance,de.bmw.infotainment.vehicle.CDS2', 'its four interfaces, merged into the app\'s one watch each (main.js)');
     Object.keys(h).forEach((i) => ok(spec.signals[i] && Object.keys(h[i]).every((f) => spec.signals[i][f]), i + ': in app.json'));
     ok(HS.viewOf(ind.value(), t) === null, 'nothing on: nothing drawn');
     h['de.bmw.body.Light'].StatusFunctionsIndicators({ activeFunctionIndicateDirection: 'DAUERBLINKEN_LINKS' });
@@ -375,7 +378,11 @@ for (let t = 0; t < Hud.DEMO_MS * 3; t += 37) {
     t += 330; L.Indicators({ statusIndicateDirection: 'BEIDE_BLINKER_AUS', statusIndicateDirectionStop: 'BLINKTAKT_LAEUFT_WEITER' });
     ok(ind.value().turnAt === t - 330, 'the lamp off: nothing restarted');
     t += 330; L.Indicators({ statusIndicateDirection: 'BLINKER_LINKS_EIN', statusIndicateDirectionStop: 'BLINKTAKT_LAEUFT_WEITER', frequencyIndicateDirection: 'DEFEKT_MINUS_BLINKTAKT' });
-    ok(ind.value().turnAt === t && ind.value().fast && HS.viewOf(ind.value(), t + HS.BLINK_MS / 4 + 10).left === false && HS.viewOf(ind.value(), t + HS.BLINK_MS / 2 + 10).left, 'lit again: restarted; the failed-bulb beat twice as fast');
+    ok(ind.value().turnAt === t && ind.value().fast && HS.viewOf(ind.value(), t + HS.BLINK_MS / 4 + 10).left === false
+        && HS.viewOf(ind.value(), t + HS.BLINK_MS / 2 + 10).left === false, 'lit again: restarted; no period measured yet: the next flash waits for its edge');
+    ind.value().known = true;
+    ok(HS.viewOf(ind.value(), t + HS.BLINK_MS / 2 + 10).left, 'a period known: the failed-bulb beat played twice as fast');
+    ind.value().known = false;
     L.Indicators({ statusIndicateDirection: 'BLINKER_LINKS_EIN', statusIndicateDirectionStop: 'BLINKTAKT_LAEUFT_WEITER', frequencyIndicateDirection: 'NORMAL_MINUS_BLINKTAKT' });
     L.Indicators(null); L.Indicators('x'); L.Indicators({});
     ok(!ind.value().fast && lines.filter((l) => /indicators: lamp/.test(l)).length >= 4, 'odd values: no harm; each raw value logged once');
@@ -391,6 +398,34 @@ for (let t = 0; t < Hud.DEMO_MS * 3; t += 37) {
     HS.draw(cv, { left: true, right: false, hold: 'holding' });
     ok(litIn(0, 40) > 80 && litIn(HS.SW - 40, HS.SW) === 0 && litIn(45, 75) > 80, 'drawn: the left arrow and the A, not the right arrow');
     ok(HS.viewKey({ left: true, right: false, hold: null }) !== HS.viewKey({ left: false, right: false, hold: null }), 'the blink changes the key (sent), the same frame doesn\'t');
+    // the blind spot (#331, LDpedro13): the lane change warning's bars outside the arrows, on a car that has it
+    {
+        ok(HS.blindOf({ qualifierLaneChangeWarning: 'FUNCTION_ACTIVE', statusLaneChangeWarning: { statusLaneChangeWarningLeft: 'WARNING_LEFT', statusLaneChangeWarningRight: 'NO_WARNING_RIGHT' } }).left === 'warn'
+            && HS.blindOf({ statusLaneChangeWarning: { statusLaneChangeWarningLeft: 0, statusLaneChangeWarningRight: 3 } }).right === 'acute'
+            && HS.blindOf({ statusLaneChangeWarning: { statusLaneChangeWarningRight: 'FUNCTION_ACTIVE_ACUTE_WARNING_RIGHT_AND_STEERING' } }).right === 'acute', 'blind spot: warning and urgent warning, by name and number');
+        ok(HS.blindOf({ qualifierLaneChangeWarning: 'FUNCTION_NOT_AVAILABLE', statusLaneChangeWarning: { statusLaneChangeWarningLeft: 0, statusLaneChangeWarningRight: 0 } }).seen === false
+            && HS.blindOf({ qualifierLaneChangeWarning: 9 }).seen === true && HS.blindOf(null).seen === false && HS.blindOf('x').left === null, 'blind spot: the function seen only when the car has it');
+        const bv = {}, bs = { get: (k) => bv[k], set: (k, x) => { bv[k] = x; } }, bl = [];
+        const bi = HS.start({ log: { info: (l) => bl.push(l) }, now: () => 1000, settings: bs }), B = bi.handlers()['de.bmw.dass.driverassistanceapplications.LateralCollisionAvoidance'];
+        ok(HS.styleOf(bs).blind === false && HS.styleOf(bs).w === HS.SW, 'a car that has not sent it: the strip as before');
+        B.lateralCollisionAvoidanceQualifiers({ qualifierLaneChangeWarning: 'FUNCTION_NOT_AVAILABLE', statusLaneChangeWarning: { statusLaneChangeWarningLeft: 0, statusLaneChangeWarningRight: 0 } });
+        ok(bv.hudBlindSeen === undefined, 'not available: no room made');
+        B.lateralCollisionAvoidanceQualifiers({ qualifierLaneChangeWarning: 'FUNCTION_ACTIVE', statusLaneChangeWarning: { statusLaneChangeWarningLeft: 'NO_WARNING_LEFT', statusLaneChangeWarningRight: 'WARNING_RIGHT' } });
+        const st = HS.styleOf(bs);
+        ok(bv.hudBlindSeen === true && st.blind && st.w === HS.SW + 2 * HS.BLIND_PAD && bl.some((l) => /blind spot warning: its bars/.test(l)), 'seen: remembered, the strip wider by the bars (' + st.w + ')');
+        const bw = HS.viewOf(bi.value(), 1000, st);
+        ok(bw && bw.blindR === 'warn' && !bw.blindL && !bw.left && !bw.right, 'a car in the right blind spot: the strip shows with no turn signal');
+        ok(HS.viewOf(bi.value(), 1000, HS.styleOf({ get: (k) => (k === 'hudIndBlind' ? false : bv[k]) })) === null, 'switched off: nothing');
+        const bc = new Canvas(st.w, HS.SH), lit2 = (x0, x1, hex) => { let n = 0; const r = parseInt(hex.slice(1, 3), 16); for (let y = 0; y < HS.SH; y++) for (let x = x0; x < x1; x++) { const i = (y * st.w + x) * 4; if (bc.d[i + 3] > 200 && Math.abs(bc.d[i] - r) < 8) n++; } return n; };
+        HS.draw(bc, bw, st);
+        ok(lit2(st.w - 10, st.w, HS.BLIND.warn) > 60 && lit2(0, 10, HS.BLIND.warn) === 0, 'drawn: an amber bar at the right edge only');
+        HS.draw(bc, Object.assign({}, bw, { left: true, right: true, blindR: 'acute' }), st);
+        let red = 0; for (let y = 0; y < HS.SH; y++) for (let x = st.w - 10; x < st.w; x++) { const i = (y * st.w + x) * 4; if (bc.d[i + 3] > 200 && bc.d[i] > 240 && bc.d[i + 1] < 80) red++; }
+        let gap = 0; for (let y = 0; y < HS.SH; y++) { const i = (y * st.w + st.w - 9) * 4; if (bc.d[i + 3]) gap++; }
+        ok(red > 60 && gap === 0, 'the urgent warning red, clear of the arrow (' + red + ' px)');
+        ok(HS.viewKey(bw) !== HS.viewKey(Object.assign({}, bw, { blindR: 'acute' })), 'a change of warning is sent');
+        ok(spec.settings.some((x) => x.key === 'hudIndBlind' && x.default === true && x.when.hudBlindSeen) && spec.settings.some((x) => x.key === 'hudBlindSeen' && x.hidden), 'Settings: on by default, only on a car that has it');
+    }
     // where: under the tach, clear of BMW's speed and the directions' corner, at the default place and moved
     const over = (a, b) => a.x < b.x + b.w && a.x + a.w > b.x && a.y < b.y + b.h && a.y + a.h > b.y;
     [{}, { hudY: -40 }, { hudY: 60 }, { hudX: 280 }, { hudX: -120 }, { hudSize: 70 }].forEach((pl) => {
@@ -474,10 +509,211 @@ for (let t = 0; t < Hud.DEMO_MS * 3; t += 37) {
             && HS.styleOf(sp).colour === 'green' && HS.styleOf(sp).gap === 'normal' && sp.get('hudIndicators') === true, 'indicators: Comfort\'s own look and switch, Sport\'s kept');
         ok(['hudIndicators', 'hudIndMiddle', 'hudIndColour', 'hudIndClockColour', 'hudIndIdle', 'hudIndGap', 'hudIndSize', 'hudIndX', 'hudIndY'].every((k) => Hud.PROFILE_KEYS.indexOf(k) >= 0), 'indicators: every setting a setup\'s own');
     }
+    // the blink measured, then played (#323, 2026-12-16): the car's period from its lamp edges, kept for the next drive
+    {
+        const os = require('os'), dir = fs.mkdtempSync(path.join(os.tmpdir(), 'blink-'));
+        let tt = 5000; const ll = [];
+        const b = HS.start({ log: { info: (l) => ll.push(l) }, now: () => tt, dataDir: dir }), bh = b.handlers()['de.bmw.body.Light'];
+        ok(b.value().periodMs === HS.BLINK_MS, 'nothing measured yet: ' + HS.BLINK_MS + ' ms');
+        bh.StatusFunctionsIndicators({ activeFunctionIndicateDirection: 'DAUERBLINKEN_RECHTS' });
+        const lamp = (on) => bh.Indicators({ statusIndicateDirection: on ? 'BLINKER_RECHTS_EIN' : 'BEIDE_BLINKER_AUS', statusIndicateDirectionStop: 'BLINKTAKT_LAEUFT_WEITER', frequencyIndicateDirection: 'NORMAL_MINUS_BLINKTAKT' });
+        [0, 735, 745, 740, 738, 900].forEach((d, i) => { tt += d; lamp(true); tt += 300; lamp(false); tt -= 300; });
+        ok(Math.abs(b.value().periodMs - 740) <= 5, 'the car\'s period: the line through its edges (' + b.value().periodMs + ' ms; one late edge doesn\'t move it)');
+        const at = b.value().turnAt, w1 = HS.viewOf(b.value(), at + 360, HS.styleOf(settingsOf())), w2 = HS.viewOf(b.value(), at + 380, HS.styleOf(settingsOf()));
+        ok(w1.right && !w2.right, 'played at its period: lit for half of it (' + b.value().periodMs / 2 + ' ms)');
+        ok(HS.viewOf(b.value(), at + 360 - 40, HS.styleOf(settingsOf({ hudIndShift: 40 })) ).right === true && HS.viewOf(b.value(), at + 380 - 40, HS.styleOf(settingsOf({ hudIndShift: 40 }))).right === false, 'blink earlier by 40 ms: the edges come 40 ms sooner');
+        const kept = JSON.parse(fs.readFileSync(path.join(dir, 'blink.json'), 'utf8')).ms;
+        ok(Math.abs(kept - b.value().periodMs) < 10, 'kept for the next drive (' + kept + ' ms; saved again when it moves 10 ms or more)');
+        const ll2 = [], b2 = HS.start({ log: { info: (l) => ll2.push(l) }, now: () => tt, dataDir: dir });
+        ok(b2.value().periodMs === kept && ll2.some((l) => /measured before/.test(l)), 'the next drive starts with it');
+        bh.StatusFunctionsIndicators({ activeFunctionIndicateDirection: 'BLINKEN_AUS' });
+        ok(ll.some((l) => /lamp beat seen/.test(l)), 'the log says the car sent its beat');
+        // a car that sends no lamp edges: the turn signal's start and the period it has, said once in the log
+        const ll3 = []; let t3 = 0;
+        const b3 = HS.start({ log: { info: (l) => ll3.push(l) }, now: () => t3 }), bh3 = b3.handlers()['de.bmw.body.Light'];
+        bh3.StatusFunctionsIndicators({ activeFunctionIndicateDirection: 'DAUERBLINKEN_LINKS' });
+        t3 = 3500; b3.value(); b3.value();
+        ok(ll3.filter((l) => /no lamp beat/.test(l)).length === 1 && b3.value().periodMs === HS.BLINK_MS, 'no edges from the car: ' + HS.BLINK_MS + ' ms from the start, said once');
+        // a car with no lamp message but CDS2's statusIndicate (#323): its beat measured the same way
+        {
+            const l4 = []; let t4 = 10000;
+            const b4 = HS.start({ log: { info: (l) => l4.push(l) }, now: () => t4 }), h4 = b4.handlers();
+            ok(!!(h4['de.bmw.infotainment.vehicle.CDS2'] && h4['de.bmw.infotainment.vehicle.CDS2'].statusIndicate), 'CDS2 statusIndicate watched (merged with the g-force fields in main.js)');
+            h4['de.bmw.body.Light'].StatusFunctionsIndicators({ activeFunctionIndicateDirection: 'DAUERBLINKEN_LINKS' });
+            const cds = (n) => h4['de.bmw.infotainment.vehicle.CDS2'].statusIndicate({ statusIndicateDirection: n });
+            [0, 690, 692, 688, 690, 691].forEach((d) => { t4 += d; cds(1); t4 += 345; cds(0); t4 -= 345; });
+            ok(Math.abs(b4.value().periodMs - 690) <= 3 && b4.value().edges === 6, 'CDS2: the car\'s period from its on / off (' + b4.value().periodMs + ' ms, ' + b4.value().edges + ' edges)');
+            const at4 = b4.value().turnAt;
+            ok(HS.viewOf(b4.value(), at4 + 330, HS.styleOf(settingsOf())).left && !HS.viewOf(b4.value(), at4 + 360, HS.styleOf(settingsOf())).left, 'CDS2: played in step with it');
+            t4 += 100; cds(255);
+            ok(b4.value().edges === 6, 'CDS2 255 (no value): nothing');
+            ok(l4.some((l) => /lamp \(CDS2\) 1/.test(l)) && l4.some((l) => /lamp beat seen/.test(l)), 'CDS2: its values and the beat in the log');
+            // a car sending both: the first source of a signal is used, the other left alone (no mixed delays)
+            const b5 = HS.start({ now: () => t4 }), h5 = b5.handlers();
+            h5['de.bmw.body.Light'].StatusFunctionsIndicators({ activeFunctionIndicateDirection: 'DAUERBLINKEN_RECHTS' });
+            const lamp5 = (on) => h5['de.bmw.body.Light'].Indicators({ statusIndicateDirection: on ? 'BLINKER_RECHTS_EIN' : 'BEIDE_BLINKER_AUS', statusIndicateDirectionStop: 'BLINKTAKT_LAEUFT_WEITER', frequencyIndicateDirection: 'NORMAL_MINUS_BLINKTAKT' });
+            const cds5 = (n) => h5['de.bmw.infotainment.vehicle.CDS2'].statusIndicate({ statusIndicateDirection: n });
+            [0, 740, 740, 740].forEach((d) => { t4 += d; lamp5(true); t4 += 120; cds5(2); t4 += 250; lamp5(false); cds5(0); t4 -= 370; });
+            ok(b5.value().edges === 4 && Math.abs(b5.value().lastEdge - t4) < 1, 'both sent: the lamp message\'s edges only (' + b5.value().edges + ')');
+        }
+        // a car with neither (#323, a G20's log on 2.1.28): the turn signal sent again at each flash start and ~80 ms
+        // later (StatusFunctionsIndicators2, as on a G06): its beat from those
+        {
+            const l6 = []; let t6 = 20000;
+            const b6 = HS.start({ log: { info: (l) => l6.push(l) }, now: () => t6 }), h6 = b6.handlers()['de.bmw.body.Light'];
+            const s2 = () => h6.StatusFunctionsIndicators2({ controlIndicateDirection: 'DAUER_BLINKEN_LINKS_EIN', activeFunctionIndicateDirection: 'DAUERBLINKEN_LINKS' });
+            h6.StatusFunctionsIndicators({ activeFunctionIndicateDirection: 'DAUERBLINKEN_LINKS' }); s2();
+            t6 += 80; s2();
+            for (let i = 1; i <= 6; i++) { t6 += 560 + (i % 2 ? 2 : -2); if (i !== 4) s2(); t6 += 80; s2(); }   // the 4th flash's start lost: its repeat 80 ms late
+            ok(Math.abs(b6.value().periodMs - 640) <= 4, 'repeats: the car\'s period (' + b6.value().periodMs + ' ms; the 80 ms repeats and one late repeat ignored)');
+            ok(b6.value().edges === 7, 'repeats: one edge a flash (the first: the signal start) (' + b6.value().edges + ')');
+
+            const at6 = b6.value().turnAt;
+            ok(Math.abs(at6 - (t6 - 80)) <= 6, 'repeats: played from the last flash start (' + Math.round(at6 - (t6 - 80)) + ' ms off)');
+            ok(HS.viewOf(b6.value(), at6 + 300, HS.styleOf(settingsOf())).left && !HS.viewOf(b6.value(), at6 + 340, HS.styleOf(settingsOf())).left, 'repeats: lit for half of it');
+            ok(l6.some((l) => /lamp beat seen.*repeated turn signal/.test(l)) && l6.some((l) => /turn signal \(2\)/.test(l)), 'repeats: the source in the log');
+            // the lamp message, when it comes, takes over from the repeats (its edges are the lamp's own)
+            const b7 = HS.start({ now: () => t6 }), h7 = b7.handlers()['de.bmw.body.Light'];
+            h7.StatusFunctionsIndicators({ activeFunctionIndicateDirection: 'DAUERBLINKEN_RECHTS' });
+            t6 += 700; h7.StatusFunctionsIndicators({ activeFunctionIndicateDirection: 'DAUERBLINKEN_RECHTS' });
+            ok(b7.value().edges === 1, 'a repeat: an edge');
+            const lamp7 = (on) => h7.Indicators({ statusIndicateDirection: on ? 'BLINKER_RECHTS_EIN' : 'BEIDE_BLINKER_AUS', statusIndicateDirectionStop: 'BLINKTAKT_LAEUFT_WEITER', frequencyIndicateDirection: 'NORMAL_MINUS_BLINKTAKT' });
+            [30, 740, 740, 740].forEach((d) => { t6 += d; lamp7(true); h7.StatusFunctionsIndicators({ activeFunctionIndicateDirection: 'DAUERBLINKEN_RECHTS' }); t6 += 370; lamp7(false); t6 -= 370; });
+            ok(Math.abs(b7.value().periodMs - 740) <= 3 && b7.value().lastEdge === t6, 'the lamp takes over from the repeats (' + b7.value().periodMs + ' ms)');
+            // a tap becoming a held signal mid-cycle (shakhid's log, #323): a changed message, not a flash; no fast beat
+            {
+                let t9 = 50000; const b9 = HS.start({ now: () => t9 }), h9 = b9.handlers()['de.bmw.body.Light'];
+                const m9 = (c) => h9.StatusFunctionsIndicators2({ controlIndicateDirection: c, activeFunctionIndicateDirection: 'DAUERBLINKEN_LINKS' });
+                m9('TIPP_BLINKEN_LINKS_EIN');
+                for (let i = 1; i <= 8; i++) { t9 += 645; m9(i < 3 ? 'TIPP_BLINKEN_LINKS_EIN' : 'DAUER_BLINKEN_LINKS_EIN'); if (i === 2) { t9 += 290; m9('DAUER_BLINKEN_LINKS_EIN'); t9 -= 290; } }
+                ok(!b9.value().fast && Math.abs(b9.value().periodMs - 645) <= 3 && b9.value().edges === 9, 'tap to held mid-cycle: no extra flash, no fast beat (' + b9.value().edges + ' edges, ' + b9.value().periodMs + ' ms, fast ' + b9.value().fast + ')');
+            }
+            // 2.1.30's log (#323): each change with its own ~80 ms echo, inside the first cycle: "blink every 321 ms" then
+            {
+                let ta = 70000; const ba = HS.start({ now: () => ta }), ha = ba.handlers()['de.bmw.body.Light'];
+                const ma = (c, a) => ha.StatusFunctionsIndicators2({ controlIndicateDirection: c, activeFunctionIndicateDirection: a });
+                const at0 = ta; ma('TIPP_BLINKEN_LINKS_EIN', 'TIPPBLINKEN_LINKS'); ta += 80; ma('TIPP_BLINKEN_LINKS_EIN', 'TIPPBLINKEN_LINKS');
+                ta = at0 + 260; ma('TIPP_BLINKEN_LINKS_EIN', 'DAUERBLINKEN_LINKS'); ta += 80; ma('TIPP_BLINKEN_LINKS_EIN', 'DAUERBLINKEN_LINKS');
+                ta = at0 + 450; ma('DAUER_BLINKEN_LINKS_EIN', 'DAUERBLINKEN_LINKS'); ta += 80; ma('DAUER_BLINKEN_LINKS_EIN', 'DAUERBLINKEN_LINKS');
+                for (let i = 1; i <= 10; i++) { ta = at0 + i * 645; ma('DAUER_BLINKEN_LINKS_EIN', 'DAUERBLINKEN_LINKS'); ta += 80; ma('DAUER_BLINKEN_LINKS_EIN', 'DAUERBLINKEN_LINKS'); }
+                ok(!ba.value().fast && Math.abs(ba.value().periodMs - 645) <= 3 && ba.value().edges === 11, 'changes with their echoes: no half beat (' + ba.value().edges + ' edges, ' + ba.value().periodMs + ' ms, fast ' + ba.value().fast + ')');
+            }
+            // a silent car: the log counts the repeats (none)
+            const l8 = []; let t8 = 0; const b8 = HS.start({ log: { info: (l) => l8.push(l) }, now: () => t8 });
+            b8.handlers()['de.bmw.body.Light'].StatusFunctionsIndicators({ activeFunctionIndicateDirection: 'DAUERBLINKEN_LINKS' });
+            t8 = 3500; b8.value();
+            ok(l8.some((l) => /no lamp beat .*0 turn signal repeats/.test(l)), 'none: said, with the repeats counted');
+        }
+        // #323 (shakhid, 2.1.35, just after the car starts): the repeats late by a busy head unit, three of them fitting
+        // 561 ms on a car known to blink every 650: the known period plays until 6 flashes say otherwise, nothing saved
+        {
+            const os = require('os'), dir = fs.mkdtempSync(path.join(os.tmpdir(), 'blink-rough-'));
+            fs.writeFileSync(path.join(dir, 'blink.json'), JSON.stringify({ ms: 650 }));
+            let t7 = 50000;
+            const b7 = HS.start({ dataDir: dir, now: () => t7 }), h7 = b7.handlers()['de.bmw.body.Light'];
+            const s7 = () => h7.StatusFunctionsIndicators2({ controlIndicateDirection: 'DAUER_BLINKEN_RECHTS_EIN', activeFunctionIndicateDirection: 'DAUERBLINKEN_RECHTS' });
+            h7.StatusFunctionsIndicators({ activeFunctionIndicateDirection: 'DAUERBLINKEN_RECHTS' }); s7();
+            [560, 562].forEach((d) => { t7 += d; s7(); });
+            ok(b7.value().edges === 3 && Math.abs((b7.value().beatMs || 0) - 650) < 1, 'rough repeats: 3 bunched flashes keep the period known (' + Math.round(b7.value().beatMs) + ' ms)');
+            ok(b7.value().turnAt === t7, 'and the blink from the last one');
+            ok(JSON.parse(fs.readFileSync(path.join(dir, 'blink.json'), 'utf8')).ms === 650, 'nothing saved from them');
+            // a car that really blinks faster: taken once 6 flashes agree
+            [560, 560, 560].forEach((d) => { t7 += d; s7(); });
+            ok(b7.value().edges === 6 && Math.abs(b7.value().beatMs - 560) < 3 && b7.value().periodMs === 560, 'six flashes that agree: their beat taken and kept (' + Math.round(b7.value().beatMs) + ' ms)');
+            // a lamp message (exact): taken at once, as before
+            let t8 = 90000;
+            const b8 = HS.start({ dataDir: dir, now: () => t8 }), L8 = b8.handlers()['de.bmw.body.Light'];
+            L8.StatusFunctionsIndicators({ activeFunctionIndicateDirection: 'DAUERBLINKEN_LINKS' });
+            const lamp8 = () => { L8.Indicators({ statusIndicateDirection: 'BLINKER_LINKS_EIN', statusIndicateDirectionStop: 'BLINKTAKT_LAEUFT_WEITER', frequencyIndicateDirection: 'NORMAL_MINUS_BLINKTAKT' }); t8 += 300; L8.Indicators({ statusIndicateDirection: 'BEIDE_BLINKER_AUS' }); t8 -= 300; };
+            lamp8(); [700, 700].forEach((d) => { t8 += d; lamp8(); });
+            ok(Math.abs(b8.value().beatMs - 700) < 2, 'the lamp\'s edges: their beat at once (' + Math.round(b8.value().beatMs) + ' ms)');
+        }
+        // (Node 8, the car's: no fs.rmSync)
+        fs.readdirSync(dir).forEach((f) => fs.unlinkSync(path.join(dir, f))); fs.rmdirSync(dir);
+    }
     const sizes = declared.hudIndSize.steps;
     ok(sizes[0] === 50 && sizes[sizes.length - 1] === 200 && sizes.every((v, i) => !i || v - sizes[i - 1] === 10), 'size: 50 to 200 % in steps of 10');
     ok(declared.hudClockUnit && declared.hudClockUnit.group === 'Units' && declared.hudClockUnit.default === '24', 'the time: 24 h unless Units says 12 h');
     ['hudIndMiddle', 'hudIndColour', 'hudIndIdle', 'hudIndGap', 'hudIndSize', 'hudIndX', 'hudIndY'].forEach((k) => ok(declared[k] && declared[k].group === 'HUD: indicators' && declared[k].when.hudIndicators, k + ': on the Indicators tab, shown with Indicators on'));
+}
+
+/* ---------- the readouts in a place of their own (#325): their size and place apart from the gauge's ---------- */
+{
+    const D = Draw;
+    Hud.useScene('');
+    const S = (o) => settingsOf(Object.assign({ hudStyle: 'standard' }, o));
+    ok(Hud.optsFrom(S({ hudRoApart: true })).roApart === true && Hud.optsFrom(S({ hudRoApart: true, hudStyle: 'ramp' })).roApart === true &&
+        Hud.optsFrom(S({ hudRoApart: true, hudStyle: 'arc' })).roApart === false && Hud.optsFrom(S()).roApart === false,
+        'own place: off by default, on the layouts with a readouts row and on Ramp (#325)');
+    const t = Hud.placeOf(S()), r = Hud.readoutsPlaceOf(S(), 'standard'), k = t.w / D.IW;
+    ok(Math.abs(r.x - (t.x + D.TEMP_X * k)) <= 1 && Math.abs(r.y - (t.y + 66 * k)) <= 1 && Math.abs(r.w - D.RW * k) <= 1, 'at 100 % and no move: where the row is in the gauge (turning it on moves nothing)');
+    const big = Hud.readoutsPlaceOf(S({ hudRoSize: 150 }), 'standard');
+    ok(Math.abs(big.w - r.w * 1.5) <= 1 && big.x === r.x && big.y === r.y, 'its size: from its top left corner (' + r.w + ' -> ' + big.w + ' px)');
+    const moved = Hud.readoutsPlaceOf(S({ hudRoX: 40, hudRoY: -20 }), 'standard');
+    ok(moved.x === r.x + 40 && moved.y === r.y - 20, 'left / right, up / down: from there');
+    const g = Hud.readoutsPlaceOf(S({ hudSize: 160 }), 'standard');
+    ok(g.w === r.w && g.x === r.x && g.y === r.y, 'the gauge\'s size neither scales nor moves them (#325: the boost no longer lands on the gear)');
+    const f = (o) => ({ d: { rpm: 5000, gear: 3, stage: 'D' }, shift: 6000, redline: 7000, max: 8000, blink: true, down: 0, peak: 0, chip: null,
+        cue: { from: 4000, at: 6000, shift: false, limiter: false }, readouts: [{ label: 'BOOST', value: '1.2', tone: 'text' }, { label: 'OIL', value: '96', tone: 'text' }], opts: Hud.optsFrom(S(o)) });
+    const lit = (cv, x0, y0, x1, y1) => { let n = 0; for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) if (cv.d[(y * cv.w + x) * 4 + 3] > 0) n++; return n; };
+    const a = new Canvas(D.IW, D.IH), b = new Canvas(D.IW, D.IH);
+    D.drawHud(a, f({})); D.drawHud(b, f({ hudRoApart: true }));
+    ok(lit(a, D.TEMP_X, 66, D.IW, D.IH) > 200 && lit(b, D.TEMP_X, 66, D.IW, D.IH) === 0, 'own place: the gauge\'s picture leaves its readouts row empty');
+    const box = new Canvas(D.RW, D.RH); D.drawReadoutsBox(box, f({ hudRoApart: true }));
+    ok(lit(box, 0, 0, D.RW, D.RH) > 200, 'and their own picture has them');
+    const chip = new Canvas(D.RW, D.RH); D.drawReadoutsBox(chip, Object.assign(f({ hudRoApart: true }), { chip: { verdict: 'GOOD', age: 0, burst: false } }));
+    ok(lit(chip, 0, 0, D.RW, D.RH) > 50, 'the shift grade goes with them');
+    // Ramp (#325, Combi: the ramp big over BMW's rev bar, the boost smaller and off the gear): its first readout under
+    // the gear and its list on the right leave the gauge for the box; the gear stays, in Ramp's cream in the box too
+    {
+        const ra = new Canvas(D.IW, D.IH), rb = new Canvas(D.IW, D.IH);
+        D.drawHud(ra, f({ hudStyle: 'ramp' })); D.drawHud(rb, f({ hudStyle: 'ramp', hudRoApart: true }));
+        ok(lit(ra, 60, 100, D.IW, D.IH) > 150 && lit(rb, 60, 100, D.IW, D.IH) === 0 && lit(ra, 262, 66, D.IW, D.IH) > 50 && lit(rb, 262, 66, D.IW, D.IH) === 0,
+            'Ramp, own place: no readouts under the gear or on the right (' + lit(ra, 60, 100, D.IW, D.IH) + ' -> ' + lit(rb, 60, 100, D.IW, D.IH) + ')');
+        ok(lit(rb, 80, 40, 150, 98) > 100, 'Ramp, own place: the gear stays');
+        const rbox = new Canvas(D.RW, D.RH); D.drawReadoutsBox(rbox, f({ hudStyle: 'ramp', hudRoApart: true }));
+        let cream = 0; for (let i = 0; i < rbox.d.length; i += 4) if (rbox.d[i + 3] > 200 && rbox.d[i] > 230 && rbox.d[i + 2] < 235 && rbox.d[i + 2] > 200) cream++;
+        ok(lit(rbox, 0, 0, D.RW, D.RH) > 200 && cream > 50, 'Ramp, own place: the box has them, in Ramp\'s cream (' + cream + ' px)');
+        const rr = Hud.readoutsPlaceOf(S({ hudStyle: 'ramp' }), 'ramp'), small = Hud.readoutsPlaceOf(S({ hudStyle: 'ramp', hudRoSize: 60, hudRoX: 120 }), 'ramp');
+        ok(small.w < rr.w && small.x === rr.x + 120, 'Ramp, own place: smaller and moved (' + rr.w + ' -> ' + small.w + ' px)');
+    }
+    // moved into the directions' corner: the directions and the indicators keep clear of them, as of the tach
+    {
+        const ov = (p, q) => p.x < q.x + q.w && p.x + p.w > q.x && p.y < q.y + q.h && p.y + p.h > q.y;
+        const corner = Hud.navPlaceOf(S()), into = S({ hudRoApart: true, hudRoX: corner.x - r.x, hudRoY: Math.min(300, corner.y - r.y) });
+        const ro = Hud.readoutsPlaceOf(into, 'standard');
+        ok(ov(ro, corner) && !ov(Hud.navPlaceOf(into), ro), 'the directions move out of the readouts\' way');
+        const sp0 = Hud.signalsPlaceOf(S()), under = S({ hudRoApart: true, hudRoX: Math.round((sp0.x - r.x) / 20) * 20, hudRoY: sp0.y - r.y });
+        const ro2 = Hud.readoutsPlaceOf(under, 'standard'), sp1 = Hud.signalsPlaceOf(under);
+        ok(ov(ro2, sp0) && !ov(sp1, ro2), 'the indicators leave the readouts\' spot under the tach (' + sp0.x + ',' + sp0.y + ' -> ' + sp1.x + ',' + sp1.y + ')');
+    }
+    // the directions' corner is each setup's own (#325): Comfort's own setup can put them elsewhere
+    {
+        const cs = S({ hudComfortMode: 'own', hudComfortSetup: { hudNavX: -100, hudNavY: -40 } });
+        const sp = Hud.navPlaceOf(Hud.profileView(cs, Hud.profileOf('sport', cs))), cf = Hud.navPlaceOf(Hud.profileView(cs, Hud.profileOf('comfort', cs)));
+        ok(Hud.PROFILE_KEYS.indexOf('hudNavX') >= 0 && cf.x === sp.x - 100 && cf.y === sp.y - 40, 'the directions: Comfort\'s own place, Sport\'s kept (' + sp.x + ',' + sp.y + ' / ' + cf.x + ',' + cf.y + ')');
+    }
+    ok(declared.hudRoApart.when.hudStyle.join() === D.RO_STYLES.join() && declared.hudRoSize.steps[0] === 50 && declared.hudRoSize.steps.slice(-1)[0] === 200, 'Settings: on those layouts, 50 to 200 %');
+}
+
+/* ---------- "Play on HUD" plays every readout and alert switched on (#325, Combi: knock retard, knock warning, ...) ---------- */
+{
+    const o = Hud.optsFrom(settingsOf({ hudShowKnock: true, hudShowFuel: true, hudKnockWarn: true, hudLaunch: true, hudShowBoost: false, hudShowOil: false, hudShowWater: false, hudShowGearbox: false }));
+    const at = (ms) => Hud.demoFrame(ms, o, {}, 200, ms);
+    const k = at(4200), l = at(Hud.DEMO_MS + 8200), g = at(2000);
+    ok(k.chip && k.chip.verdict === 'KNOCK' && k.readouts.some((r) => r.label === 'KNOCK'), 'the demo: the knock warning and the knock retard readout in the first loop\'s high revs');
+    ok(l.chip && l.chip.verdict === 'LAUNCH' && /4\.82/.test(l.chip.text), 'the demo: the launch time in the second loop (' + (l.chip && l.chip.text) + ')');
+    ok(g.chip && g.chip.verdict === 'SPOT ON' && !g.readouts.some((r) => r.label === 'KNOCK'), 'the shift grade still in its place, no knock there');
+    ok(at(4200).readouts.some((r) => r.label === 'L/100KM' && Number(r.value) > 0), 'fuel use has a value in the demo');
+    const off = Hud.optsFrom(settingsOf({ hudKnockWarn: false, hudLaunch: false }));
+    ok(!(Hud.demoFrame(4200, off, {}, 200, 4200).chip || {}).verdict && !Hud.demoFrame(Hud.DEMO_MS + 8200, off, {}, 200, Hud.DEMO_MS + 8200).chip, 'switched off: neither plays');
+}
+
+/* ---------- the gearbox mode letter (M / S / D) beside a driving gear only, not P, R or N (#333) ---------- */
+{
+    ok(!Hud.driving({ stage: 'R', gear: -1 }) && !Hud.driving({ stage: 'N', gear: 0 }) && !Hud.driving({ stage: 'P', gear: 0 }) && !Hud.driving({ gear: -1 }),
+        'no mode letter beside P, R or N');
+    ok(Hud.driving({ stage: 'D', gear: 3 }) && Hud.driving({ gear: 5 }) && Hud.driving({ stage: 'D' }), 'beside a gear or D');
 }
 
 /* ---------- the HUD looks page has every HUD setting (Settings shows them only with "All HUD options here") ---------- */
@@ -490,7 +726,8 @@ for (let t = 0; t < Hud.DEMO_MS * 3; t += 37) {
     // and Settings' top level is short: the HUD's details are behind "All HUD options here"
     // (a row only some cars get, as In Hybrid / Electric on a plug-in hybrid, isn't counted)
     const top = spec.settings.filter((s) => !s.group && !s.hidden && !(s.when && (s.when.hudHybridSeen || s.when.hudTyresSeen)));
-    ok(top.length <= 6, 'Settings top level has ' + top.length + ' rows besides the groups: ' + top.map((s) => s.key).join(', '));
+    ok(top.some((s) => s.key === 'hudMEnabled' && s.default === false), 'M Mode opt-in is available without advanced settings');
+    ok(top.filter((s) => s.key !== 'hudMEnabled').length <= 6, 'Settings top level has ' + top.length + ' rows besides the groups: ' + top.map((s) => s.key).join(', '));
     spec.settings.filter((s) => /^HUD: /.test(s.group || '')).forEach((s) => ok(s.when && s.when.hudAll && s.when.hudAll[0] === true, s.key + ' shows in Settings without "All HUD options here"'));
 }
 

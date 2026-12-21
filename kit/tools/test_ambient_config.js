@@ -80,6 +80,86 @@ const tick = () => new Promise((res) => setImmediate(res));
     mode('ADAPTIVE'); await tick();
     ok(a.mode() === 'adaptive', 'Adaptive');
     ok(mo('PHEV_ADAPTIVE_NEW') === 'adaptive' && mo('SOMETHING_ELSE') === null, 'an unknown name by its words');
+
+    // an M car (#330): the driving mode stays Comfort, M Setup's engine mode moves; whichever changed last counts
+    {
+        const subs2 = {}, w2 = [], v2 = { carKind: 'ice', follow: true, sport: 3, comfort: 7, eco: 5, adaptive: 0, hybrid: 0, electric: 9, restore: true };
+        let t2 = 1000;
+        const b = new Ambient({ settings: { get: (k) => v2[k], set: (k, v) => { v2[k] = v; } }, log, now: () => t2,
+            signals: { watch: async (iface, inst, h) => { subs2[iface] = h; return { proxy: {}, error: null }; },
+                set: async (p, field, v) => { w2.push(slotOf(v.controlMenuAmbientePanoramicRoofInteriorLighting)); } } });
+        await b.start();
+        const fes = (m) => subs2['de.bmw.infotainment.drivingexcitement.FES'].statusFESVehicleDynamicSwitchHMI({ actualValueModeDrivingExperience: m });
+        const ms = (m) => subs2['de.bmw.infotainment.misc.MDrive'].controlDisplayMSystems({ controlDisplayEngineMode: m });
+        ok(!!subs2['de.bmw.infotainment.misc.MDrive'], 'M Setup watched (MDrive controlDisplayMSystems)');
+        fes('COMFORT'); await tick();
+        ok(b.mode() === 'comfort', 'M car: Comfort from the driving mode');
+        t2 += 5000; ms('SPORT'); await tick();
+        ok(b.mode() === 'sport', 'M Setup engine Sport: Sport, though the driving mode still says Comfort');
+        t2 += 5000; ms(3); await tick();
+        ok(b.mode() === 'sport', 'Sport Plus (by its number) is Sport');
+        t2 += 5000; ms('KOMFORT'); await tick();
+        ok(b.mode() === 'comfort', 'M Setup back to Komfort: Comfort');
+        t2 += 5000; ms('SIGNAL_UNBEFUELLT'); await tick();
+        ok(b.mode() === 'comfort', 'a switch-off value keeps the mode');
+        t2 += 5000; fes('SPORT_DYNAMIC'); await tick();
+        ok(b.mode() === 'sport', 'the driving mode changed last: it counts');
+        t2 += 5000; fes('COMFORT'); await tick();
+        ok(b.mode() === 'comfort', 'and back');
+        b.stop();
+    }
+    {
+        // a car without MDrive: as before
+        const subs3 = {}, v3 = { carKind: 'ice', follow: true, sport: 3, comfort: 0 };
+        const c = new Ambient({ settings: { get: (k) => v3[k], set: () => {} }, log, now: () => 0,
+            signals: { watch: async (iface, inst, h) => { subs3[iface] = h; return /MDrive/.test(iface) ? { proxy: null, error: 'not on this car' } : { proxy: {}, error: null }; }, set: async () => {} } });
+        await c.start();
+        subs3['de.bmw.infotainment.drivingexcitement.FES'].statusFESVehicleDynamicSwitchHMI({ actualValueModeDrivingExperience: 'SPORT_DYNAMIC' }); await tick();
+        ok(c.mode() === 'sport', 'no M Setup on the car: the driving mode as before');
+        c.stop();
+    }
+    // the turn signals as a head unit gives them shortened (#330, a G80 on iDrive 8): the side from the stalk's field
+    {
+        const src = require('fs').readFileSync(require('path').join(__dirname, '../../apps/ambient_config/main.js'), 'utf8');
+        const turnOf = new Function(src.slice(src.indexOf('const TURN = '), src.indexOf('/* The doors')) + '; return turnOf;')();
+        const T = (a, c) => turnOf({ activeFunctionIndicateDirection: a, controlIndicateDirection: c });
+        ok(T('DAUERBLINKEN_LINKS') === 'left' && T(8) === 'right' && T('WARNBLINKEN_MANUELL') === 'both' && T('BLINKEN_AUS') === null, 'the full names and numbers as before');
+        ok(T('RECHTS') === 'right' && T('RECH') === 'right' && T('DAUERBLINKEN', 'DAUER_BLINKEN_RECHTS_EIN') === 'right' && T('TIPPBLINKEN', 'TIPP_BLINKEN_LINKS_EIN') === 'left' && T('TIPPBLINKEN', 1) === 'left',
+            'shortened names: the side from the name or the stalk');
+        ok(T('WARNBLINKEN', 'BLINKEN_AUS') === 'both' && T('BLINKEN', 'DAUER_BLINKEN_RECHTS_EIN') === null && T('DAUERBLINKEN') === null, 'hazards both; BLINKEN off; no side known: none');
+        ok(T('ANKUENDIGUNGSBLINKEN', 'BLINKEN_AUS') === null && T('DWA_BLINKEN', 4) === null && T('QUITTIERUNGSBLINKEN') === null, 'lock and alarm flashes: none');
+    }
+    // Sport's kinds (#335): a row of their own once the car has sent them; with no colour of their own, Sport's
+    {
+        const subs4 = {}, w4 = [], v4 = { carKind: 'ice', follow: true, sport: 3, sportPlus: 0, comfort: 7, restore: true };
+        const s4 = { watch: async (iface, inst, h) => { subs4[iface] = h; return { proxy: {}, error: null }; }, set: async (p, f, v) => { w4.push(slotOf(v.controlMenuAmbientePanoramicRoofInteriorLighting)); } };
+        let t4 = 0;
+        const d = new Ambient({ settings: { get: (k) => v4[k], set: (k, v) => { v4[k] = v; } }, signals: s4, log, now: () => t4 });
+        await d.start();
+        const m4 = (x) => subs4['de.bmw.infotainment.drivingexcitement.FES'].statusFESVehicleDynamicSwitchHMI({ actualValueModeDrivingExperience: x });
+        const sub = (x) => { const q = modeOf(x); return q && q.sub; };
+        ok(sub('SPORT_EXPERT') === 'sportPlus' && sub(2) === 'sportPlus' && sub('PHEV_SPORT_PLUS') === 'sportPlus' && sub('BOOST') === 'sportPlus' && sub(28) === 'sportPlus',
+            'Sport Plus, XtraBoost: sportPlus');
+        ok(sub('SPORT_INDIVIDUAL') === 'sportInd' && sub(16) === 'sportInd' && sub('SPORT_DYNAMIC') === null && sub('PHEV_SPORT_STANDARD') === null && sub('COMFORT') === null,
+            'Sport Individual: sportInd; plain Sport and the rest: none');
+        ok(sub('SPORT_PLUS_NEW') === 'sportPlus' && sub('SPORT_INDIVIDUAL_X') === 'sportInd', 'unknown names by their words');
+        ok(d.modes().join() === 'sport,comfort,eco,adaptive', 'not seen yet: no rows of their own');
+        m4('SPORT_EXPERT'); await tick();
+        ok(d.mode() === 'sport' && d.variant() === 'sportPlus' && w4.join() === '3', 'Sport Plus with no colour of its own: Sport\'s');
+        ok(d.modes().join() === 'sport,sportPlus,comfort,eco,adaptive' && v4.modesSeen.join() === 'sportPlus', 'seen: its row after Sport, kept in the settings');
+        v4.sportPlus = 11; t4 += 2000; m4('SPORT_DYNAMIC'); await tick(); t4 += 2000; m4('SPORT_EXPERT'); await tick();
+        ok(w4[w4.length - 1] === 11, 'a colour of its own: that one (' + w4.join() + ')');
+        t4 += 2000; m4('COMFORT'); await tick(); m4('SPORT_INDIVIDUAL'); await tick();
+        ok(d.modes().join() === 'sport,sportPlus,sportInd,comfort,eco,adaptive', 'Sport Individual seen too');
+        d.stop();
+        // M Setup's Sport Plus counts as Sport Plus
+        const subs5 = {}, v5 = { carKind: 'ice', follow: true };
+        const e = new Ambient({ settings: { get: (k) => v5[k], set: (k, v) => { v5[k] = v; } }, signals: { watch: async (i, n, h) => { subs5[i] = h; return { proxy: {}, error: null }; }, set: async () => {} }, log, now: () => 1 });
+        await e.start();
+        subs5['de.bmw.infotainment.misc.MDrive'].controlDisplayMSystems({ controlDisplayEngineMode: 'SPORT_PLUS' }); await tick();
+        ok(e.mode() === 'sport' && e.variant() === 'sportPlus' && e.modes().indexOf('sportPlus') === 1, 'M Setup Sport Plus: Sport Plus, its row');
+        e.stop();
+    }
     a.stop();
     console.log('ambient config: ' + checks + ' checks, ' + fails + ' failed');
     process.exit(fails ? 1 : 0);

@@ -63,7 +63,7 @@ aside and comes back when the route ends or the map goes off (issue #322).
 ### Indicators
 
 *Indicators* (HUD looks, Gauge, Show; off by default) puts a small strip under the tach: the turn signals as green
-arrows blinking in step with the cluster's (they follow the car's lamp beat; both with the hazards; twice as fast when the car reports a failed bulb), and Auto Hold as an **A** in a ring, green while it holds the
+arrows blinking in step with the cluster's (the car's own blink period is measured from its lamp coming on, or on a car that sends no lamp message from the direction it reports lit (CDS2) or from the turn signal it sends again at every flash, kept for the next drive and played from the last time the lamp came on; *blink earlier by* on the Indicators tab shifts it by eye, as the HUD shows a little after the cluster; both with the hazards; twice as fast when the car reports a failed bulb), and Auto Hold as an **A** in a ring, green while it holds the
 car and grey while it is on. Nothing on, nothing shown. Where there is no room under the tach (moved down, or BMW's
 speed or the directions in the way) it goes over it or beside it. The *Indicators* tab on HUD looks sets what goes between the arrows (*Middle*: Auto Hold, the time
 in 24 or 12 h (Units), white, grey or in the arrows' colour, a snowflake at 3 °C or colder outside, or nothing; with the time or a snowflake the strip shows
@@ -74,6 +74,12 @@ it goes by itself (anywhere on the HUD, as its top right corner; moved, it no lo
 `Light.StatusFunctionsIndicators` (as Ambient Config's turn glow); Auto Hold from
 `VehicleStabilizationManagement.StandStillFunction` `statusAutoH`, not yet seen on a car: the log has
 `indicators: auto hold ...` once per value it sends (issue #323).
+On a car with the blind spot warning (lane change warning) a slim bar shows outside each arrow: amber while a car is in
+that side's blind spot (the mirror's light), red for the urgent warning (indicating towards it). The strip shows for it
+without a turn signal too. It comes from `driverassistanceapplications.LateralCollisionAvoidance`
+`statusLaneChangeWarning`, not yet seen on a car (the log has `indicators: blind spot ...` once per value); the strip
+makes room for the bars only once the car has sent the function, and *Blind spot* on the Indicators tab switches them
+off (issue #331).
 
 ### On a plug-in hybrid
 
@@ -205,8 +211,11 @@ missing falls back to Ubuntu.
     size: your tyres, or a sample ([Tyres](#tyres)).
   - **Place:** smaller / bigger, and move left / right / up / down, live on the glass. Reset puts
     it back.
-- **Play on HUD:** runs the same drive on the glass for 20 s (two loops). It's meant for when
-  you're parked. Nothing is learned from it.
+- **Play on HUD:** runs the same drive on the glass for 20 s (two loops), with everything the
+  setup has switched on: the shift grade, the knock warning and knock retard (first loop), the
+  launch time (second loop), fuel use, 12 V and the hybrid battery among the readouts, the
+  downshift arrows, peak and shake (issue #325). It's meant for when you're parked. Nothing is
+  learned from it.
 - Units (speed, temperature, torque, power, boost) are in *Settings → Units*. Everything above is
   also in Settings with *All HUD options here* on.
 
@@ -217,6 +226,32 @@ missing falls back to Ubuntu.
   a ring from it and fades it out. *Simple* shows the plain word; *Off* shows nothing.
 - **Shake on the limiter** (off by default): the whole picture jitters a couple of pixels while
   the bar, lights and gear flash red.
+
+**M Mode on the iDrive 7 M5** (experimental)
+
+In Settings, turn on *Show on HUD* and *Enable M mode in HUD*.
+M Mode is off by default. Turning it off hides its tab and keeps your layout for later.
+Open *HUD looks → M Mode* to configure BMW M MODE SPORT and TRACK together.
+
+- **Don't show** (default) removes all of Redline's HUD layers.
+  If you gave Cluster functions' map priority, Redline still yields to it.
+- **Custom** keeps BMW's tachometer and adds the Redline widgets you choose.
+  Indicators and tyres use your driving profile's settings until you override them.
+  Indicators start to the right of BMW's speed display. Directions use your usual
+  navigation setting and take priority over tyres.
+- *Readouts* adds boost, oil, coolant and intake air temperature independently.
+  *Alerts* can temporarily replace readouts with shift grades, downshift arrows,
+  knock warnings or launch times. Readouts and alerts start off.
+- Select a widget in *Place* or tap it in the preview to move and resize it.
+  *Fine steps* changes movement from ten pixels to one. *Reset* restores the
+  selected widget's position and size. Tyres and directions share a position.
+
+The simulated BMW tachometer, gear and speed are only positioning guides.
+
+ROAD restores the usual driving profile. The M MODE button changes the display
+independently of the engine setting. Redline listens to MDrive display events
+and checks the live cluster renderer for the current layout. Until a recognized
+M view is reported, the usual profile applies. The manual test pattern is separate.
 
 **Sport and Comfort** (two HUD setups): on cars that report M Setup's engine setting through
 `MDrive.controlDisplayMSystems`, Engine Comfort, Sport and Sport+ select the corresponding HUD setup (whichever of it and the driving mode
@@ -340,6 +375,10 @@ At most four readouts fit the row; past that the last one gives way.
 | Size | 40–200 % (200 %: the whole width of the HUD picture), scaled about the top centre |
 | Position left / right, up / down | px (left to −120, right to +280; up to −140 (the top of the HUD picture), so Minimal's lights can sit over BMW's own rev gauge, down to +220, so a small tach fits the glass's bottom right corner); moves the layer only. HUD looks → Place warns when the tach reaches outside the part of the glass you see (as measured on one car by [bimmer-lab](https://github.com/bimmer-lab/apps), `shared/visible.js`, MIT) |
 | Frame rate | 10 / 20 / 30 fps (20); see [Performance](#performance) |
+| Readouts: a place of their own | off by default; on the layouts with a readouts row (Standard, Vector arcade, 80s digital dash, VFD glow) and on Ramp (its readout under the gear and its list on the right become one row, in Ramp's cream; the gear stays): the readouts (and the shift grade) leave the gauge and get their own size (50–200 %) and position, so a big gauge (G80-sized shift lights over BMW's rev bar) no longer puts the boost on the gear (issue #325). At 100 % and no move they sit where they were in the gauge. The directions and the indicators keep clear of them |
+
+*HUD looks → Place* has each part's size and position in one place: pick *Gauge*, *Readouts*, *Indicators* or
+*Directions*; the preview shows the whole HUD picture with every part where it goes, the one you edit outlined. Every part's size and place is each setup's own (Sport, Comfort, Hybrid), the directions' corner too (2.1.34).
 
 ### Directions (experimental)
 
@@ -839,6 +878,10 @@ Useful lines:
 | `main.js` | The app: the screen pages, settings, scoring, and the wiring of everything below |
 | `iat.js` | The intake air temperature for the Tach page, from the engine unit while that page shows |
 | `hud.js` | The HUD layer: connect, pace, smooth the rpm, decide what to show (readouts, grade, peak), send; `shiftCue()` (shared with the screen); the test pattern |
+| `m-mode.js` | M5 M MODE display events and cluster slot recognition for HUD visibility |
+| `m-layout.js` | M Mode widget settings, placement and readouts |
+| `m-studio.js` | M Mode controls on the HUD looks tab |
+| `m-tach.js` | Simulated BMW tachometer, gear and speed for the layout preview |
 | `hud-draw.js` | Drawing the HUD image: the six layouts, the palettes, 7-segment digits, lights, bar and bar graph, readouts, grade burst, shake, downshift arrows; the cached static layer |
 | `hud-theme.js` | What the HUD drawing files share: the grade colours, the grade burst's timing, label fitting |
 | `nav.js` | Directions, the data: decodes the route events, `conclusiveDart` and the lanes into the next turn; freshness (3 s) and giving way to BMW's card |
